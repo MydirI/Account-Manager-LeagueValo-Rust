@@ -16,7 +16,8 @@ one standalone `riot-account-manager.exe` (~7 MB), no Python needed.
 
 ## Usage
 
-Put `riot-account-manager.exe` in a folder and run it. Data is stored next to it:
+Download `riot-account-manager.exe` from the [latest release](https://github.com/MydirI/Account-Manager-LeagueValo-Rust/releases/latest),
+put it in a folder and run it. Data is stored next to it:
 
 | Path | Content |
 |---|---|

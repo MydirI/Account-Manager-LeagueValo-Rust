@@ -1,0 +1,33 @@
+[package]
+name = "riot-account-manager"
+version = "0.1.0"
+edition = "2021"
+description = "Manage Riot accounts and launch League of Legends / Valorant with one click"
+
+[dependencies]
+eframe = "=0.29.1"
+image = { version = "=0.25.5", default-features = false, features = ["png", "jpeg"] }
+reqwest = { version = "=0.12.9", default-features = false, features = ["blocking", "json", "native-tls"] }
+serde = { version = "1.0.215", features = ["derive"] }
+serde_json = "1.0.133"
+
+[dependencies.windows]
+version = "=0.58.0"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_Storage_Xps",
+]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+# keep debug builds usable: image decoding / template matching are slow unoptimised
+[profile.dev.package."*"]
+opt-level = 2

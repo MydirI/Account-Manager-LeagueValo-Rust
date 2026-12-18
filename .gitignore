@@ -1,0 +1,8 @@
+/target
+# local build settings (machine-specific paths)
+/.cargo/
+# personal data: accounts, passwords, OP.GG cache, downloaded icons, logs
+/data/
+/assets/summoner_icon/
+/logs/
+*.log

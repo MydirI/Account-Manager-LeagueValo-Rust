@@ -75,28 +75,42 @@ const RIOT_PROCESSES: &[&str] = &[
     "VALORANT-Win64-Shipping.exe",
 ];
 
+fn riot_running() -> bool {
+    RIOT_PROCESSES.iter().any(|p| win::process_running(p))
+}
+
 /// Close everything Riot so the client / game can be started cleanly again.
-pub fn kill_all(status: &dyn Fn(String)) {
-    let say = |m: String| {
-        storage::log(&m);
-        status(m);
-    };
-    let (mut killed, mut failed) = (0, 0);
-    // a few passes: the client restarts some helpers while it is being closed
-    for _ in 0..3 {
+/// Returns false if some process could not be closed.
+fn kill_all() -> bool {
+    let mut killed = 0;
+    for _ in 0..20 {
         let (k, f) = win::kill_processes(RIOT_PROCESSES);
         killed += k;
-        failed = f;
         if k == 0 && f == 0 {
             break;
         }
-        sleep(Duration::from_millis(400));
+        sleep(Duration::from_millis(250));
     }
-    say(match (killed, failed) {
-        (0, 0) => "Aucun processus Riot en cours".to_string(),
-        (k, 0) => format!("Riot fermé ({k} processus) — tu peux relancer"),
-        (k, f) => format!("{k} processus Riot fermés, {f} refusés (lance l'appli en administrateur ?)"),
-    });
+    storage::log(&format!("closed {killed} Riot processes"));
+    !riot_running()
+}
+
+/// Forget the Riot Client's "stay signed in" session, otherwise the restarted
+/// client signs the previous account in by itself instead of showing the
+/// login form. Kept as .old next to it.
+fn forget_riot_session() {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else { return };
+    let file = PathBuf::from(local).join(r"Riot Games\Riot Client\Data\RiotGamesPrivateSettings.yaml");
+    if file.exists() {
+        let _ = std::fs::rename(&file, file.with_extension("yaml.old"));
+    }
+}
+
+/// Is the Riot Client open on its login form right now?
+fn login_form_visible() -> bool {
+    let Some(h) = win::find_window(RIOT_WINDOW) else { return false };
+    let Some(shot) = win::capture_window_gray(h) else { return false };
+    detect::locate(&shot, load_hint(), true).click.is_some()
 }
 
 fn wait_until(timeout: Duration, f: impl FnMut() -> bool) -> bool {
@@ -115,15 +129,43 @@ fn wait_every(timeout: Duration, interval: Duration, mut f: impl FnMut() -> bool
 }
 
 /// Full flow; `status` receives short French messages for the UI.
-pub fn launch_and_login(username: &str, password: &str, game: Game, status: &dyn Fn(String)) {
+/// `confirm` asks the user (with a short description of what is open) before
+/// anything Riot gets closed; false = leave everything as it is.
+pub fn launch_and_login(
+    username: &str,
+    password: &str,
+    game: Game,
+    status: &dyn Fn(String),
+    confirm: &dyn Fn(String) -> bool,
+) {
     let say = |m: &str| {
         storage::log(m);
         status(m.to_string());
     };
 
-    if win::process_running(game.client_process()) {
-        say(&format!("{} est déjà lancé", game.label()));
-        return;
+    // Reuse the client only if it is waiting on its login form; otherwise
+    // (game open, client stuck, another account signed in) start from scratch.
+    let ready = win::process_running(RIOT_SERVICES)
+        && !win::process_running(Game::League.client_process())
+        && !win::process_running(Game::Valorant.client_process())
+        && login_form_visible();
+    if !ready && riot_running() {
+        let open = Game::ALL
+            .into_iter()
+            .find(|g| win::process_running(g.client_process()))
+            .map(|g| format!("{} est ouvert", g.label()))
+            .unwrap_or_else(|| "Le Riot Client est ouvert".to_string());
+        if !confirm(open) {
+            say("Connexion annulée — Riot laissé ouvert");
+            return;
+        }
+        say("Fermeture de Riot…");
+        if !kill_all() {
+            say("Impossible de fermer Riot (lance l'appli en administrateur ?)");
+            return;
+        }
+        forget_riot_session();
+        sleep(Duration::from_millis(500));
     }
 
     if !win::process_running(RIOT_SERVICES) {

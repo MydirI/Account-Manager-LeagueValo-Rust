@@ -35,6 +35,14 @@ enum Msg {
     Failed { generation: u64, riot_id: String, reason: String },
     Status(String),
     LoginDone,
+    /// the login thread waits for the answer: close Riot?
+    AskClose { what: String, account: String, reply: std::sync::mpsc::Sender<bool> },
+}
+
+struct ClosePrompt {
+    what: String,
+    account: String,
+    reply: std::sync::mpsc::Sender<bool>,
 }
 
 struct Item {
@@ -69,6 +77,7 @@ pub struct App {
     status: String,
     view: View,
     login_running: Arc<AtomicBool>,
+    close_prompt: Option<ClosePrompt>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -119,6 +128,8 @@ impl App {
             status: String::new(),
             view: View::Main,
             login_running: Arc::new(AtomicBool::new(false)),
+            close_prompt: None,
+
             tx,
             rx,
         };
@@ -194,7 +205,8 @@ impl App {
                     }
                 }
                 Msg::Status(s) => self.status = s,
-                Msg::LoginDone => {}
+                Msg::LoginDone => self.close_prompt = None,
+                Msg::AskClose { what, account, reply } => self.close_prompt = Some(ClosePrompt { what, account, reply }),
                 _ => {} // stale message from before a reload
             }
         }
@@ -271,7 +283,14 @@ impl App {
                 let _ = tx.send(Msg::Status(s));
                 ctx.request_repaint();
             };
-            riot::launch_and_login(&profile.username, &profile.password, game, &send);
+            let account = opgg::clean_riot_id(&profile.riot_id);
+            let confirm = |what: String| -> bool {
+                let (reply, answer) = std::sync::mpsc::channel();
+                let _ = tx.send(Msg::AskClose { what, account: account.clone(), reply });
+                ctx.request_repaint();
+                answer.recv().unwrap_or(false)
+            };
+            riot::launch_and_login(&profile.username, &profile.password, game, &send, &confirm);
             running.store(false, Ordering::SeqCst);
             let _ = tx.send(Msg::LoginDone);
         });
@@ -460,21 +479,6 @@ impl App {
                 .response
         });
 
-        // close every Riot process (client stuck, game won't relaunch...)
-        let kill_rect = Rect::from_min_size(origin + Vec2::new(495.0, 455.0), Vec2::new(110.0, 28.0));
-        let kill = ui.put(kill_rect, egui::Button::new("Fermer Riot"))
-            .on_hover_text("Ferme le Riot Client, League et Valorant pour pouvoir relancer proprement");
-        if kill.clicked() {
-            self.status = "Fermeture de Riot…".into();
-            let (tx, ctx) = (self.tx.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                riot::kill_all(&|s: String| {
-                    let _ = tx.send(Msg::Status(s));
-                    ctx.request_repaint();
-                });
-            });
-        }
-
         // status line
         if !self.status.is_empty() {
             ui.painter().text(origin + Vec2::new(16.0, 469.0), Align2::LEFT_CENTER, &self.status,
@@ -574,6 +578,43 @@ impl App {
         }
     }
 
+    fn close_view(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let Some(prompt) = &self.close_prompt else { return };
+        let panel = Rect::from_center_size(ui.max_rect().center(), Vec2::new(420.0, 170.0));
+        ui.painter().rect_filled(panel, Rounding::same(10.0), Color32::from_rgba_unmultiplied(1, 10, 19, 235));
+        ui.painter().rect_stroke(panel, Rounding::same(10.0), Stroke::new(1.0_f32, GOLD.gamma_multiply(0.5)));
+        let mut choice = None;
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(panel.shrink(20.0)), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(&prompt.what)
+                    .font(FontId::new(17.0, FontFamily::Name("bold".into()))).color(NAME_COLOR));
+                ui.label(format!("Fermer Riot pour se connecter avec {} ?", prompt.account));
+                ui.label(egui::RichText::new("Une partie en cours sera quittée.").small().color(Color32::from_gray(160)));
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(50.0);
+                    if ui.add(egui::Button::new("Annuler").min_size(Vec2::new(120.0, 30.0))).clicked() {
+                        choice = Some(false);
+                    }
+                    let close = egui::Button::new(egui::RichText::new("Fermer et connecter").strong())
+                        .fill(Color32::from_rgb(150, 40, 40)).min_size(Vec2::new(150.0, 30.0));
+                    if ui.add(close).clicked() {
+                        choice = Some(true);
+                    }
+                });
+            });
+        });
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            choice = Some(false);
+        }
+        if let Some(yes) = choice {
+            if let Some(p) = self.close_prompt.take() {
+                let _ = p.reply.send(yes);
+            }
+        }
+    }
+
     fn delete_view(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let View::ConfirmDelete(riot_id) = &self.view else { return };
@@ -626,6 +667,10 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 self.draw_background(ui.painter(), rect);
+                if self.close_prompt.is_some() {
+                    self.close_view(ui);
+                    return;
+                }
                 match self.view {
                     View::Main => self.main_view(ui),
                     View::Edit { .. } => self.edit_view(ui),

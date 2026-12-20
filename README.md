@@ -9,7 +9,8 @@ one standalone `riot-account-manager.exe` (~7 MB), no Python needed.
 - One click (or **Enter**) on the centered account launches League of Legends or Valorant and signs in
 - Navigation: **‹ / ›** buttons, mouse wheel, **← / →** keys; click a side account to center it
 - Right-click an account to edit or delete it; **+** to add one
-- **Fermer Riot** closes the Riot Client, League and Valorant when the client gets stuck, so the game can be relaunched
+- If the Riot Client isn't waiting on its login form (game open, client stuck, another account
+  signed in), the app offers to close and restart it when you pick an account (asks first)
 - Login field detection works with any client language, any Windows display scaling, any monitor,
   and even when the Riot Client is behind other windows
 - Credentials are only typed when the Riot Client is really the foreground window (typed

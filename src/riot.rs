@@ -58,6 +58,47 @@ fn riot_client_path() -> Option<PathBuf> {
     default.exists().then_some(default)
 }
 
+/// Riot Client, League and Valorant processes (not Vanguard, which is a
+/// protected system service and doesn't need restarting).
+const RIOT_PROCESSES: &[&str] = &[
+    "RiotClientServices.exe",
+    "Riot Client.exe",
+    "RiotClientUx.exe",
+    "RiotClientUxRender.exe",
+    "RiotClientCrashHandler.exe",
+    "LeagueClient.exe",
+    "LeagueClientUx.exe",
+    "LeagueClientUxRender.exe",
+    "League of Legends.exe",
+    "LeagueCrashHandler64.exe",
+    "VALORANT.exe",
+    "VALORANT-Win64-Shipping.exe",
+];
+
+/// Close everything Riot so the client / game can be started cleanly again.
+pub fn kill_all(status: &dyn Fn(String)) {
+    let say = |m: String| {
+        storage::log(&m);
+        status(m);
+    };
+    let (mut killed, mut failed) = (0, 0);
+    // a few passes: the client restarts some helpers while it is being closed
+    for _ in 0..3 {
+        let (k, f) = win::kill_processes(RIOT_PROCESSES);
+        killed += k;
+        failed = f;
+        if k == 0 && f == 0 {
+            break;
+        }
+        sleep(Duration::from_millis(400));
+    }
+    say(match (killed, failed) {
+        (0, 0) => "Aucun processus Riot en cours".to_string(),
+        (k, 0) => format!("Riot fermé ({k} processus) — tu peux relancer"),
+        (k, f) => format!("{k} processus Riot fermés, {f} refusés (lance l'appli en administrateur ?)"),
+    });
+}
+
 fn wait_until(timeout: Duration, f: impl FnMut() -> bool) -> bool {
     wait_every(timeout, Duration::from_millis(200), f)
 }

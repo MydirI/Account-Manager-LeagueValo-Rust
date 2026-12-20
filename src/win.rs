@@ -12,7 +12,9 @@ use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY, VK_CONTROL,
@@ -32,29 +34,53 @@ pub const VK_A: VIRTUAL_KEY = VIRTUAL_KEY(0x41);
 
 // ---------- processes ----------
 
-pub fn process_running(exe_name: &str) -> bool {
+/// (pid, exe name) of every running process.
+fn processes() -> Vec<(u32, String)> {
+    let mut out = Vec::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return false;
+            return out;
         };
         let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut found = false;
         if Process32FirstW(snap, &mut entry).is_ok() {
             loop {
                 let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                if name.eq_ignore_ascii_case(exe_name) {
-                    found = true;
-                    break;
-                }
+                out.push((entry.th32ProcessID, String::from_utf16_lossy(&entry.szExeFile[..len])));
                 if Process32NextW(snap, &mut entry).is_err() {
                     break;
                 }
             }
         }
         let _ = CloseHandle(snap);
-        found
     }
+    out
+}
+
+pub fn process_running(exe_name: &str) -> bool {
+    processes().iter().any(|(_, name)| name.eq_ignore_ascii_case(exe_name))
+}
+
+/// Terminate every process whose exe name is in `names`.
+/// Returns (killed, found but could not be killed).
+pub fn kill_processes(names: &[&str]) -> (usize, usize) {
+    let (mut killed, mut failed) = (0, 0);
+    for (pid, name) in processes() {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        let ok = unsafe {
+            match OpenProcess(PROCESS_TERMINATE, false, pid) {
+                Ok(h) => {
+                    let ok = TerminateProcess(h, 1).is_ok();
+                    let _ = CloseHandle(h);
+                    ok
+                }
+                Err(_) => false,
+            }
+        };
+        if ok { killed += 1 } else { failed += 1 }
+    }
+    (killed, failed)
 }
 
 // ---------- windows ----------

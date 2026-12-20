@@ -209,7 +209,16 @@ impl App {
 
     // ---------- carousel ----------
 
+    /// With 3+ accounts the carousel loops. With 2 it can't loop without one
+    /// account jumping from one side to the other, so it is a plain strip.
+    fn loops(&self) -> bool {
+        self.items.len() >= 3
+    }
+
     fn wrap(&self, d: f32) -> f32 {
+        if !self.loops() {
+            return d;
+        }
         let n = self.items.len() as f32;
         (d + n / 2.0).rem_euclid(n) - n / 2.0
     }
@@ -221,6 +230,10 @@ impl App {
 
     fn go_to(&mut self, target: i64) {
         if self.items.is_empty() {
+            return;
+        }
+        let target = if self.loops() { target } else { target.clamp(0, self.items.len() as i64 - 1) };
+        if target == self.target && self.anim_start.is_none() {
             return;
         }
         self.anim_from = self.pos;
@@ -446,6 +459,21 @@ impl App {
                 })
                 .response
         });
+
+        // close every Riot process (client stuck, game won't relaunch...)
+        let kill_rect = Rect::from_min_size(origin + Vec2::new(495.0, 455.0), Vec2::new(110.0, 28.0));
+        let kill = ui.put(kill_rect, egui::Button::new("Fermer Riot"))
+            .on_hover_text("Ferme le Riot Client, League et Valorant pour pouvoir relancer proprement");
+        if kill.clicked() {
+            self.status = "Fermeture de Riot…".into();
+            let (tx, ctx) = (self.tx.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                riot::kill_all(&|s: String| {
+                    let _ = tx.send(Msg::Status(s));
+                    ctx.request_repaint();
+                });
+            });
+        }
 
         // status line
         if !self.status.is_empty() {

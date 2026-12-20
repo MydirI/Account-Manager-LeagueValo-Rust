@@ -2,29 +2,76 @@
 //!   data/profiles_data.json  {"Profiles": [{"Riot_id", "Username", "Password"}]}
 //!   data/cache.json          {riot_id: {"image_url", "last_request_time", "opgg_data": {...}}}
 //!   assets/summoner_icon/    downloaded OP.GG icons
-//! So the .exe can be dropped into the Python app's folder and reuse its accounts.
+//! stored in %APPDATA%\RiotAccountManager; on first start the accounts of a
+//! folder that has `data/` next to the exe (older version, Python version)
+//! are copied there.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Folder holding `data/`, `assets/summoner_icon/` and `logs/`.
-/// The current directory if it already has a `data/` folder (handy when
-/// launched from a terminal), otherwise the folder of the .exe.
+/// Where accounts, cache, icons and logs live: %APPDATA%\RiotAccountManager.
+/// Not next to the exe, so downloading a new version anywhere keeps the accounts.
 pub fn base_dir() -> PathBuf {
-    if let Ok(cwd) = std::env::current_dir() {
-        if cwd.join("data").is_dir() {
-            return cwd;
-        }
-    }
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let Some(appdata) = std::env::var_os("APPDATA") else {
+            return legacy_dir().unwrap_or_else(exe_dir);
+        };
+        let dir = PathBuf::from(appdata).join("RiotAccountManager");
+        migrate_legacy(&dir);
+        dir
+    })
+    .clone()
+}
+
+fn exe_dir() -> PathBuf {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Folder of an older version that kept its data next to the exe
+/// (also the Python version's folder).
+fn legacy_dir() -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    [cwd, Some(exe_dir())]
+        .into_iter()
+        .flatten()
+        .find(|d| d.join("data").join("profiles_data.json").is_file())
+}
+
+/// First start with the AppData location: copy the accounts, OP.GG cache and
+/// icons from the old folder (left untouched, as a backup).
+fn migrate_legacy(dir: &Path) {
+    if dir.join("data").join("profiles_data.json").exists() {
+        return;
+    }
+    let Some(old) = legacy_dir() else { return };
+    let _ = copy_dir(&old.join("data"), &dir.join("data"));
+    let _ = copy_dir(&old.join("assets").join("summoner_icon"), &dir.join("assets").join("summoner_icon"));
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else if !target.exists() {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn data_dir() -> PathBuf {

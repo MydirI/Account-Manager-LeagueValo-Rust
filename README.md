@@ -9,15 +9,17 @@ one standalone `riot-account-manager.exe` (~7 MB), no Python needed.
 - One click (or **Enter**) on the centered account launches League of Legends or Valorant and signs in
 - Navigation: **‹ / ›** buttons, mouse wheel, **← / →** keys; click a side account to center it
 - Right-click an account to edit or delete it; **+** to add one
+- **Fermer Riot** closes the Riot Client, League and Valorant when the client gets stuck, so the game can be relaunched
 - Login field detection works with any client language, any Windows display scaling, any monitor,
   and even when the Riot Client is behind other windows
-- Credentials are only typed when the Riot Client is really the foreground window, and the
-  clipboard is cleared afterwards
+- Credentials are only typed when the Riot Client is really the foreground window (typed
+  directly, never through the clipboard)
 
 ## Usage
 
 Download `riot-account-manager.exe` from the [latest release](https://github.com/MydirI/Account-Manager-LeagueValo-Rust/releases/latest),
-put it in a folder and run it. Data is stored next to it:
+put it anywhere and run it. Data is stored in `%APPDATA%\RiotAccountManager`, so a new version
+can be downloaded anywhere without losing your accounts:
 
 | Path | Content |
 |---|---|
@@ -26,8 +28,9 @@ put it in a folder and run it. Data is stored next to it:
 | `assets/summoner_icon/` | downloaded icons |
 | `logs/riot-account-manager.log` | login / OP.GG log, useful when something fails |
 
-The file formats are the same as the Python version: drop the `.exe` into the Python app's
-folder to reuse its accounts.
+On first start, the accounts of an older version that kept its `data/` folder next to the
+`.exe` (including the Python version) are copied there automatically; the old folder is left
+untouched. To start it with Windows, put a shortcut to the `.exe` in `shell:startup`.
 
 Accounts are searched on OP.GG in the EUW region. The Riot Client location is read from
 `C:\ProgramData\Riot Games\RiotClientInstalls.json` (default `C:\Riot Games\Riot Client`).

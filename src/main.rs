@@ -37,7 +37,8 @@ fn main() -> eframe::Result<()> {
             .with_title("Riot account manager")
             .with_inner_size(app::WINDOW_SIZE)
             .with_resizable(false)
-            .with_maximize_button(false),
+            .with_maximize_button(false)
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native(

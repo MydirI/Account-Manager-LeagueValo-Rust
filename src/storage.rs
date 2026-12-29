@@ -5,6 +5,8 @@
 //! stored in %APPDATA%\RiotAccountManager; on first start the accounts of a
 //! folder that has `data/` next to the exe (older version, Python version)
 //! are copied there.
+//! Portable mode (exe on a USB stick, or `portable.txt` next to it): everything
+//! stays next to the exe instead.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,19 +16,74 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Where accounts, cache, icons and logs live: %APPDATA%\RiotAccountManager.
+/// Where accounts, cache, icons and logs live: %APPDATA%\RiotAccountManager,
+/// or the exe's folder in portable mode.
 /// Not next to the exe, so downloading a new version anywhere keeps the accounts.
 pub fn base_dir() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let Some(appdata) = std::env::var_os("APPDATA") else {
+        if is_portable() {
+            return exe_dir();
+        }
+        let Some(dir) = pc_dir() else {
             return legacy_dir().unwrap_or_else(exe_dir);
         };
-        let dir = PathBuf::from(appdata).join("RiotAccountManager");
         migrate_legacy(&dir);
         dir
     })
     .clone()
+}
+
+fn pc_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("RiotAccountManager"))
+}
+
+/// USB hard disks / SSDs look like internal drives to Windows, hence the
+/// `portable.txt` marker for those.
+pub fn is_portable() -> bool {
+    static PORTABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PORTABLE.get_or_init(|| {
+        let dir = exe_dir();
+        dir.join("portable.txt").is_file() || crate::win::on_removable_drive(&dir)
+    })
+}
+
+/// Portable mode started for the first time on a PC that has accounts:
+/// how many could be copied to the stick (0 = nothing to offer).
+pub fn copyable_accounts() -> usize {
+    if !is_portable() || profiles_path().exists() {
+        return 0;
+    }
+    pc_dir().map_or(0, |d| read_profiles(&d.join("data").join("profiles_data.json")).len())
+}
+
+/// Copy this PC's accounts, cache and icons next to the portable exe.
+pub fn copy_accounts_from_pc() -> std::io::Result<()> {
+    let pc = pc_dir().ok_or_else(|| std::io::Error::other("APPDATA introuvable"))?;
+    copy_accounts(&pc, &base_dir())
+}
+
+fn copy_accounts(from: &Path, to: &Path) -> std::io::Result<()> {
+    // cosmetic files first, best effort: they can be downloaded again
+    let icons = Path::new("assets").join("summoner_icon");
+    let _ = copy_dir(&from.join(&icons), &to.join(&icons));
+    fs::create_dir_all(to.join("data"))?;
+    let _ = fs::copy(from.join("data").join("cache.json"), to.join("data").join("cache.json"));
+    // accounts under a temporary name, so a stick pulled out half-way never
+    // leaves a truncated file behind
+    let target = to.join("data").join("profiles_data.json");
+    let tmp = target.with_extension("json.tmp");
+    fs::copy(from.join("data").join("profiles_data.json"), &tmp)?;
+    fs::rename(tmp, target)
+}
+
+/// Accounts of any profiles file, empty if missing or unreadable.
+fn read_profiles(path: &Path) -> Vec<Profile> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<ProfilesFile>(&t).ok())
+        .map(|f| f.profiles)
+        .unwrap_or_default()
 }
 
 fn exe_dir() -> PathBuf {
@@ -235,5 +292,35 @@ pub fn update_cache(riot_id: &str, entry: CacheEntry) {
     let _ = fs::create_dir_all(data_dir());
     if let Ok(json) = serde_json::to_string_pretty(&cache) {
         let _ = fs::write(cache_path(), json);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copies_accounts_to_a_stick() {
+        let root = std::env::temp_dir().join(format!("ram-test-{}", std::process::id()));
+        let (pc, stick) = (root.join("pc"), root.join("stick"));
+        fs::create_dir_all(pc.join("data")).unwrap();
+        fs::create_dir_all(pc.join("assets").join("summoner_icon")).unwrap();
+        fs::write(pc.join("assets").join("summoner_icon").join("1.jpg"), "x").unwrap();
+        // nothing to copy: error, and no accounts file left on the stick
+        assert!(copy_accounts(&pc, &stick).is_err());
+        assert!(!stick.join("data").join("profiles_data.json").exists());
+
+        let json = r#"{"Profiles":[{"Riot_id":"A#1","Username":"u","Password":"p"}]}"#;
+        fs::write(pc.join("data").join("profiles_data.json"), json).unwrap();
+        copy_accounts(&pc, &stick).unwrap();
+        assert_eq!(read_profiles(&stick.join("data").join("profiles_data.json")).len(), 1);
+        assert_eq!(read_profiles(&pc.join("data").join("profiles_data.json")).len(), 1);
+        assert!(stick.join("assets").join("summoner_icon").join("1.jpg").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn system_drive_is_not_removable() {
+        assert!(!crate::win::on_removable_drive(Path::new(r"C:\Windows")));
     }
 }

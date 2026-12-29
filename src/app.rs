@@ -78,6 +78,8 @@ pub struct App {
     view: View,
     login_running: Arc<AtomicBool>,
     close_prompt: Option<ClosePrompt>,
+    /// portable mode, first start: number of this PC's accounts to offer
+    copy_prompt: usize,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -129,7 +131,7 @@ impl App {
             view: View::Main,
             login_running: Arc::new(AtomicBool::new(false)),
             close_prompt: None,
-
+            copy_prompt: storage::copyable_accounts(),
             tx,
             rx,
         };
@@ -615,6 +617,54 @@ impl App {
         }
     }
 
+    /// First start from a USB stick: bring this PC's accounts along?
+    fn copy_view(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let n = self.copy_prompt;
+        let panel = Rect::from_center_size(ui.max_rect().center(), Vec2::new(440.0, 145.0));
+        ui.painter().rect_filled(panel, Rounding::same(10.0), Color32::from_rgba_unmultiplied(1, 10, 19, 235));
+        ui.painter().rect_stroke(panel, Rounding::same(10.0), Stroke::new(1.0_f32, GOLD.gamma_multiply(0.5)));
+        let mut choice = None;
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(panel.shrink(20.0)), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new("Première utilisation sur cette clé")
+                    .font(FontId::new(17.0, FontFamily::Name("bold".into()))).color(NAME_COLOR));
+                ui.label(if n == 1 {
+                    "Copier le compte de ce PC sur la clé ?".to_string()
+                } else {
+                    format!("Copier les {n} comptes de ce PC sur la clé ?")
+                });
+                ui.label(egui::RichText::new("Les mots de passe seront lisibles par toute personne qui a la clé.")
+                    .small().color(Color32::from_gray(160)));
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(60.0);
+                    if ui.add(egui::Button::new("Non").min_size(Vec2::new(120.0, 30.0))).clicked() {
+                        choice = Some(false);
+                    }
+                    let copy = egui::Button::new(egui::RichText::new("Copier").strong())
+                        .fill(PURPLE).min_size(Vec2::new(140.0, 30.0));
+                    if ui.add(copy).clicked() {
+                        choice = Some(true);
+                    }
+                });
+            });
+        });
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            choice = Some(false);
+        }
+        let Some(copy) = choice else { return };
+        self.copy_prompt = 0;
+        // "Non" writes an empty list, so the question isn't asked again
+        let result = if copy { storage::copy_accounts_from_pc() } else { storage::save_profiles(&[]) };
+        self.status = match result {
+            Ok(()) if copy => "Comptes copiés sur la clé".into(),
+            Ok(()) => String::new(),
+            Err(e) => format!("Écriture impossible sur la clé : {e}"),
+        };
+        self.reload(&ctx);
+    }
+
     fn delete_view(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let View::ConfirmDelete(riot_id) = &self.view else { return };
@@ -669,6 +719,10 @@ impl eframe::App for App {
                 self.draw_background(ui.painter(), rect);
                 if self.close_prompt.is_some() {
                     self.close_view(ui);
+                    return;
+                }
+                if self.copy_prompt > 0 {
+                    self.copy_view(ui);
                     return;
                 }
                 match self.view {

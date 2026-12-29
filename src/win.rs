@@ -32,6 +32,18 @@ const PW_RENDERFULLCONTENT: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);
 pub use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_TAB};
 pub const VK_A: VIRTUAL_KEY = VIRTUAL_KEY(0x41);
 
+// ---------- drives ----------
+
+/// Is `path` (absolute, with a drive letter) on a USB stick / SD card?
+pub fn on_removable_drive(path: &std::path::Path) -> bool {
+    use std::path::{Component, Prefix};
+    const DRIVE_REMOVABLE: u32 = 2;
+    let Some(Component::Prefix(prefix)) = path.components().next() else { return false };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else { return false };
+    let root = windows::core::HSTRING::from(format!("{}:\\", letter as char));
+    unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&root) == DRIVE_REMOVABLE }
+}
+
 // ---------- processes ----------
 
 /// (pid, exe name) of every running process.

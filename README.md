@@ -33,6 +33,19 @@ On first start, the accounts of an older version that kept its `data/` folder ne
 `.exe` (including the Python version) are copied there automatically; the old folder is left
 untouched. To start it with Windows, put a shortcut to the `.exe` in `shell:startup`.
 
+### On a USB stick
+
+Copy `riot-account-manager.exe` to the stick and run it from there: accounts, cache, icons and
+logs then stay on the stick, next to the `.exe`, and nothing is stored in the PC's `%APPDATA%`.
+The first time, the app offers to copy the accounts of the PC it is running on. The stick and the
+PC keep separate lists afterwards. To update, replace only the `.exe`.
+
+USB hard disks and SSDs look like internal drives to Windows: put an empty `portable.txt` next to
+the `.exe` to get the same behaviour. The Riot Client must be installed on the PC you plug into.
+
+**Passwords are in plain text: anyone who finds the stick can read them.** Use an encrypted stick
+(BitLocker To Go) if you can.
+
 Accounts are searched on OP.GG in the EUW region. The Riot Client location is read from
 `C:\ProgramData\Riot Games\RiotClientInstalls.json` (default `C:\Riot Games\Riot Client`).
 
